@@ -1504,9 +1504,8 @@ func _is_near_turn_point() -> bool:
 	# Use a larger detection window to handle frame rate variation
 	# At 200 speed and 60fps, car moves ~3.3px per frame
 	# At 200 speed and 15fps (lag), car moves ~13.3px per frame
-	# So we need at least 15px to catch lagging frames
-	# Using 25px gives comfortable margin for fast cars (speed 1.4x = 280 speed = ~18.6px at 15fps)
-	var detection_threshold: float = 25.0
+	# Using 40px to accommodate smaller road visuals and ensure reliable detection
+	var detection_threshold: float = 40.0
 
 	# Also check if the car has passed the center (moving away from it)
 	# This catches cases where car overshoots due to lag
@@ -1517,7 +1516,7 @@ func _is_near_turn_point() -> bool:
 	# The "still close" check prevents triggering on adjacent tiles
 	if dist_to_center < detection_threshold:
 		return true
-	elif not moving_towards_center and dist_to_center < TILE_SIZE * 0.4:
+	elif not moving_towards_center and dist_to_center < TILE_SIZE * 0.5:
 		# Car has passed center but is still in the middle portion of the tile
 		return true
 

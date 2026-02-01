@@ -4481,10 +4481,6 @@ text = "Tutorial 3
 
 [node name="HeartsUI" parent="." instance=ExtResource("3_hearts_ui")]
 visible = false
-offset_left = 0.0
-offset_top = 0.0
-offset_right = 400.0
-offset_bottom = 40.0
 metadata/_edit_use_custom_anchors = true
 
 [node name="Camera" type="Camera2D" parent="."]

@@ -1447,13 +1447,31 @@ func _unhandled_input(event: InputEvent) -> void:
 	# Handle mouse clicks for tile editing
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_LEFT:
+			# Release code editor focus when clicking on the map (outside UI windows)
+			_release_code_editor_focus()
 			_handle_tile_click()
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			_handle_tile_remove()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_handle_zoom_in()
+			# Only zoom when code editor is NOT focused (so scroll can scroll code)
+			if not _is_code_editor_focused():
+				_handle_zoom_in()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_handle_zoom_out()
+			# Only zoom when code editor is NOT focused (so scroll can scroll code)
+			if not _is_code_editor_focused():
+				_handle_zoom_out()
+
+
+## Release focus from code editor (called when clicking on the map)
+func _release_code_editor_focus() -> void:
+	# Release focus from new UI code editor
+	if window_manager and window_manager.code_editor_window:
+		var code_edit = window_manager.code_editor_window.get_node_or_null("VBoxContainer/ContentContainer/ContentVBox/MainVSplit/HSplit/CodeEdit")
+		if code_edit and code_edit.has_focus():
+			code_edit.release_focus()
+	# Release focus from old code editor
+	if code_editor and code_editor.has_focus():
+		code_editor.release_focus()
 
 
 # Toggle pinning/unpinning of stoplight popup on click

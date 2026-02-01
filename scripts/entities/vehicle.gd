@@ -263,8 +263,8 @@ var _turn_target_rotation: float = 0.0
 var _turn_start_direction: Vector2 = Vector2.ZERO
 
 # Distance threshold for reaching destination
-# Reduced to ensure vehicles (especially buses) park at the true center
-const DESTINATION_THRESHOLD: float = 15.0
+# 25 pixels to detect cars within the parking spot area
+const DESTINATION_THRESHOLD: float = 25.0
 
 # Lane offset - cars drive in center of road (no offset for simpler movement)
 const LANE_OFFSET: float = 0.0
@@ -1449,36 +1449,49 @@ func _get_right_connection_direction(facing: Vector2) -> String:
 
 
 ## Check if there's a road in front of the car (short name)
-## Checks if the CURRENT tile has a connection in the car's facing direction
+## Checks if:
+## 1. There's a road tile in front of the car (in the direction the car is facing)
+## 2. That front tile has a connection facing back towards the car
+## Example: Car facing west -> check tile at west -> check if that tile has "right" (east) connection
+## NOTE: Does NOT check _decision_made_for_tile - front_road() should always work after turning
 func front_road() -> bool:
-	# Can't evaluate roads while turning - prevents multiple turn queuing
+	# Can't evaluate roads while turning - wait for turn animation to complete
 	if _is_turning:
 		return false
-	# If a decision (go/turn) was already made for this tile, return false
-	# This prevents multiple turns on the same tile
-	if _decision_made_for_tile:
-		return false
+	# NOTE: We do NOT check _decision_made_for_tile here!
+	# That flag prevents multiple TURNS on the same tile, but front_road() should
+	# always return true if there's a road ahead (e.g., after turning, car.go() needs to work)
 	if _road_checker == null:
 		return false
-
-	# Get the current tile
-	var tile = _road_checker.get_road_tile(_current_tile) if _road_checker.has_method("get_road_tile") else null
-	if tile == null:
+	if not _road_checker.has_method("get_road_tile"):
 		return false
 
-	# Convert facing direction to connection direction
-	# Car facing north -> check "top" connection
-	# Car facing south -> check "bottom" connection
-	# Car facing east -> check "right" connection
-	# Car facing west -> check "left" connection
+	# Get the direction the car is facing as a connection name
+	# Car facing north -> "top", south -> "bottom", east -> "right", west -> "left"
 	var front_connection = _facing_to_connection_direction(direction)
+	if front_connection == "":
+		return false
 
-	# Check if current tile has a connection in that direction
-	return tile.has_connection(front_connection)
+	# Get the grid offset for the front tile
+	var front_offset = _get_grid_offset_from_direction(front_connection)
+	var front_tile_pos = _current_tile + front_offset
+
+	# Check if there's a road tile in front
+	var front_tile = _road_checker.get_road_tile(front_tile_pos)
+	if front_tile == null:
+		return false
+
+	# Get the opposite direction (the connection the front tile needs to connect back to us)
+	# Car facing west -> front tile needs "right" (east) connection to connect back
+	var back_connection = _get_opposite_direction(front_connection)
+
+	# Check if the front tile has a connection facing back towards the car
+	return front_tile.has_connection(back_connection)
 
 
 ## Check if car is close enough to tile center for turn detection
 ## This prevents early turn detection at tile edges
+## Uses a larger detection window to handle frame rate variation
 func _is_near_turn_point() -> bool:
 	# Get tile center position
 	var tile_center = Vector2(
@@ -1487,8 +1500,28 @@ func _is_near_turn_point() -> bool:
 	)
 	# Check distance from car to tile center
 	var dist_to_center = global_position.distance_to(tile_center)
-	# Only allow turn detection when very close to center (in the middle of the road)
-	return dist_to_center < 10
+
+	# Use a larger detection window to handle frame rate variation
+	# At 200 speed and 60fps, car moves ~3.3px per frame
+	# At 200 speed and 15fps (lag), car moves ~13.3px per frame
+	# So we need at least 15px to catch lagging frames
+	# Using 25px gives comfortable margin for fast cars (speed 1.4x = 280 speed = ~18.6px at 15fps)
+	var detection_threshold: float = 25.0
+
+	# Also check if the car has passed the center (moving away from it)
+	# This catches cases where car overshoots due to lag
+	var to_center = tile_center - global_position
+	var moving_towards_center = to_center.dot(direction) > 0
+
+	# If we're within threshold OR we've passed the center (moving away while still close)
+	# The "still close" check prevents triggering on adjacent tiles
+	if dist_to_center < detection_threshold:
+		return true
+	elif not moving_towards_center and dist_to_center < TILE_SIZE * 0.4:
+		# Car has passed center but is still in the middle portion of the tile
+		return true
+
+	return false
 
 
 ## Check if there's a road to the left of the car (short name)
@@ -1866,11 +1899,16 @@ func _check_red_light_violation() -> void:
 	for stoplight in _nearby_stoplights:
 		var distance = global_position.distance_to(stoplight.global_position)
 
-		# Use the car's FACING direction to check the correct arrow
-		var direction_name = _vector_to_direction_name(direction)
+		# Use the approach direction (where the car is coming FROM) to check the correct arrow
+		var approach_dir = _get_approach_direction(stoplight.global_position)
 
-		# If we're very close (passing through) and light is red for our direction
-		if distance < 30.0 and stoplight.is_red(direction_name):
+		# Only check violation if car is facing the same axis as approach
+		# (car turning at intersection shouldn't trigger violation for wrong axis)
+		if not _is_facing_matches_approach(approach_dir):
+			continue
+
+		# If we're very close (passing through) and light is red for our approach direction
+		if distance < 30.0 and stoplight.is_red(approach_dir):
 			if stoplight not in _passed_stoplights:
 				# First time passing this red light - violation!
 				_passed_stoplights.append(stoplight)
@@ -1894,36 +1932,77 @@ func _vector_to_direction_name(vec: Vector2) -> String:
 		return "south" if vec.y > 0 else "north"
 
 
+## Get the direction the car is approaching the stoplight FROM
+## This determines which light arrow to check (north/south vs east/west)
+## Car east of stoplight, facing west -> approaching from "east" -> check east light
+## Car north of stoplight, facing south -> approaching from "north" -> check north light
+func _get_approach_direction(stoplight_pos: Vector2) -> String:
+	# Calculate vector from stoplight to car (where car is coming from)
+	var from_stoplight = global_position - stoplight_pos
+
+	# Determine the dominant axis to get cardinal direction
+	if abs(from_stoplight.x) > abs(from_stoplight.y):
+		# Car is primarily east or west of stoplight
+		return "east" if from_stoplight.x > 0 else "west"
+	else:
+		# Car is primarily north or south of stoplight
+		return "north" if from_stoplight.y < 0 else "south"
+
+
+## Check if the car's facing direction matches the approach direction axis
+## East/West approach requires East/West facing (horizontal movement)
+## North/South approach requires North/South facing (vertical movement)
+func _is_facing_matches_approach(approach_dir: String) -> bool:
+	var facing_dir = _vector_to_direction_name(direction)
+
+	# Check if both are on the same axis
+	var approach_is_horizontal = approach_dir == "east" or approach_dir == "west"
+	var facing_is_horizontal = facing_dir == "east" or facing_dir == "west"
+
+	return approach_is_horizontal == facing_is_horizontal
+
+
 ## Check if there's a red light nearby (short name)
+## Checks the light direction based on where the car is approaching FROM
+## AND the car must be facing in a compatible direction (same axis)
+## e.g., car on east road facing west -> checks "east" light
+## e.g., car on east road facing south -> does NOT check (turning, not crossing)
 func at_red() -> bool:
-	# Cache direction name once instead of calculating in loop
-	var direction_name = _vector_to_direction_name(direction)
 	for stoplight in _nearby_stoplights:
 		if global_position.distance_to(stoplight.global_position) < STOPLIGHT_STOP_DISTANCE:
-			if stoplight.is_red(direction_name):
-				return true
+			var approach_dir = _get_approach_direction(stoplight.global_position)
+			# Only check the light if car is facing the same axis as approach
+			if _is_facing_matches_approach(approach_dir):
+				if stoplight.is_red(approach_dir):
+					return true
 	return false
 
 
 ## Check if there's a green light nearby (short name)
+## Checks the light direction based on where the car is approaching FROM
+## AND the car must be facing in a compatible direction (same axis)
 func at_green() -> bool:
-	# Cache direction name once instead of calculating in loop
-	var direction_name = _vector_to_direction_name(direction)
 	for stoplight in _nearby_stoplights:
 		if global_position.distance_to(stoplight.global_position) < STOPLIGHT_STOP_DISTANCE:
-			if stoplight.is_green(direction_name):
-				return true
+			var approach_dir = _get_approach_direction(stoplight.global_position)
+			# Only check the light if car is facing the same axis as approach
+			if _is_facing_matches_approach(approach_dir):
+				if stoplight.is_green(approach_dir):
+					return true
 	return false
 
 
 ## Check if there's a yellow light nearby (short name)
+## Checks the light direction based on where the car is approaching FROM
+## AND the car must be facing in a compatible direction (same axis)
 func at_yellow() -> bool:
-	# Cache direction name once instead of calculating in loop
-	var direction_name = _vector_to_direction_name(direction)
 	for stoplight in _nearby_stoplights:
 		if global_position.distance_to(stoplight.global_position) < STOPLIGHT_STOP_DISTANCE:
-			if stoplight.is_yellow(direction_name):
-				return true
+			var approach_dir = _get_approach_direction(stoplight.global_position)
+			# Only check the light if car is facing the same axis as approach
+			if _is_facing_matches_approach(approach_dir):
+				if stoplight.is_yellow(approach_dir):
+					return true
 	return false
 
 

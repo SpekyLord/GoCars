@@ -16,6 +16,7 @@ shader_parameter/colors_count = 20
 size = Vector2(26, 88)
 
 [sub_resource type="CapsuleShape2D" id="CapsuleShape2D_b30fq"]
+height = 24.0
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_rtwhi"]
 size = Vector2(26, 20)
@@ -64,7 +65,7 @@ position = Vector2(0, 2)
 shape = SubResource("RectangleShape2D_1pkxa")
 
 [node name="RoadBuildingCollision" type="CollisionShape2D" parent="."]
-position = Vector2(0, -15)
+position = Vector2(0, -12)
 shape = SubResource("CapsuleShape2D_b30fq")
 debug_color = Color(0.9862762, 0, 0.3300369, 0.41960785)
 

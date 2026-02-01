@@ -533,10 +533,12 @@ func _on_code_edit_focus_exited() -> void:
 	code_edit.caret_blink = false
 
 func _on_window_gui_input(event: InputEvent) -> void:
-	# If user clicks anywhere in the window (but not on code_edit), remove focus from code_edit
+	# If user clicks anywhere in the window (but not on code_edit text area), remove focus from code_edit
+	# This stops typing when clicking on buttons, file explorer, terminal, etc.
+	# Focus is also released when clicking OUTSIDE the entire window (handled by main scene)
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if code_edit and code_edit.has_focus():
-			# Check if click is outside the code editor area
+			# Check if click is outside the code editor text area
 			var code_edit_rect = code_edit.get_global_rect()
 			var click_pos = get_global_mouse_position()
 			if not code_edit_rect.has_point(click_pos):

@@ -1501,11 +1501,9 @@ func _is_near_turn_point() -> bool:
 	# Check distance from car to tile center
 	var dist_to_center = global_position.distance_to(tile_center)
 
-	# Use a larger detection window to handle frame rate variation
-	# At 200 speed and 60fps, car moves ~3.3px per frame
-	# At 200 speed and 15fps (lag), car moves ~13.3px per frame
-	# Using 40px to accommodate smaller road visuals and ensure reliable detection
-	var detection_threshold: float = 40.0
+	# Detection threshold - car must be within this distance of tile center
+	# Using 15px for stricter detection on smaller road visuals
+	var detection_threshold: float = 15.0
 
 	# Also check if the car has passed the center (moving away from it)
 	# This catches cases where car overshoots due to lag
@@ -1516,7 +1514,7 @@ func _is_near_turn_point() -> bool:
 	# The "still close" check prevents triggering on adjacent tiles
 	if dist_to_center < detection_threshold:
 		return true
-	elif not moving_towards_center and dist_to_center < TILE_SIZE * 0.5:
+	elif not moving_towards_center and dist_to_center < TILE_SIZE * 0.25:
 		# Car has passed center but is still in the middle portion of the tile
 		return true
 
